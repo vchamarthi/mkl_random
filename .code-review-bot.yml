@@ -1,0 +1,177 @@
+# .code-review-bot.yml for IntelPython/mkl_random
+# Curated from the repository's history: the owner AGENTS.md files, CONTRIBUTING.md, the PR template,
+# the workflows, ~185 merged PRs and maintainer review threads (gh-90 to gh-219). Per-rule evidence is
+# kept in EVIDENCE.md beside this file. The AGENTS.md files already reach the reviewer, so this file
+# adds only review judgement and does not repeat them.
+
+reviews:
+  enabled: true
+  automatic: true
+  drafts: false                 # drafts are reviewed when someone asks
+  base_branches:
+    - '^master$'                # default branch
+    - '^maintenance/'           # release branches (maintenance/1.6.x); backports go here
+  profile: chill
+
+scope:
+  # Nothing in the tree is generated, vendored or a lock file: Cython output goes to the build
+  # directory and mkl_random/tests/third_party/ is NumPy test code that maintainers edit and review.
+  exclude: []
+
+guidance:
+  instructions: |
+    mkl_random is the oneMKL-backed legacy numpy.random. Patching puts it in NumPy's place, so a
+    wrong sample, a dtype change or a new exception reaches code that never imports mkl_random.
+    Highest value first:
+    1. Uninitialized output. Output buffers come from np.empty / PyArray_SimpleNew. A parameter
+       MKL rejects (lam == 0, p == 1, NaN, out-of-range brng) or an unchecked VSL error leaves
+       garbage that looks random. Flag any new MKL call path without a guard or status check.
+    2. MKL_INT limits. Every vsl/vi/vd call takes an MKL_INT count. Flag a call whose element
+       count (n, n*dim, n*k) can exceed MKL_INT_MAX without chunking, and chunk loops that move
+       res/len but post-process only the last chunk.
+    3. BRNG coverage. viRngUniformBits32/64 return VSL_RNG_ERROR_BRNG_NOT_SUPPORTED for WH,
+       MCG31, R250 and MRG32K3A. A new integer path must fall back and be tested across
+       _ALL_BRNGS.
+    4. Seeded streams. A diff that changes which MKL method, how many draws, or the order of
+       draws for a fixed seed needs a CHANGELOG line naming the changed streams and saying that
+       scalar or other paths are unchanged, if they are.
+    5. Thread safety. Stream access in mklrand.pyx belongs inside `with self.lock:`; user code
+       (__index__, __array__, seed objects) must run before the lock is taken, or it deadlocks.
+    6. NumPy parity. Compare against the legacy numpy.random behaviour: support of the result,
+       scalar vs 0-d array return, dtype, accepted boundary values. Name the NumPy behaviour.
+    7. Siblings. When a fix touches one of a family (ICDF/BoxMuller/BoxMuller2 kernels,
+       randint/randint_untyped, scalar/array path), check the others for the same bug.
+    8. Tests must fail without the fix. Flag tests that also pass on master, compare against
+       a constant parameter (scale * x.flat[0] passes), check only one method, or skip dtype
+       (use assert_array_equal(..., strict=True)).
+    9. Portability. pyproject allows numpy>=1.26.4 but CI starts at NumPy 2; C long is 32-bit
+       on Windows. Flag NumPy-2-only names (np.long) and long-sized assumptions.
+    Treat pre-commit formatting, copyright years and dependabot bumps as out of scope.
+  path_instructions:
+    - path: 'mkl_random/src/*'
+      instructions: |
+        C++11 kernels on MKL VSL. Check each VSL call's return value is checked (assert(err == ...)
+        is compiled out by -DNDEBUG in meson.build). Check casts in narrow-dtype range arithmetic
+        (hi - lo must be cast back to the unsigned type before widening). Large scratch buffers
+        sized by len need chunking or a failure path, not a single 2*len allocation. A change in
+        which MKL method is used is a seeded-stream change.
+    - path: 'mkl_random/mklrand.pyx'
+      instructions: |
+        Public MKLRandomState API and docstrings. Flag: stream access outside `with self.lock:`;
+        per-call Python overhead added to scalar fast paths (dtype.name, isinstance tuples,
+        f-strings) without timings; a behaviour change whose docstring (Parameters, Returns type,
+        valid range) is not updated in the same diff; stricter argument validation without a
+        CHANGELOG line; method ids that do not match the MKL constant the docs name.
+    - path: 'mkl_random/interfaces/*'
+      instructions: |
+        Must match legacy numpy.random signatures and return types exactly. Overrides must forward
+        only arguments the parent accepts (e.g. no brng= to set_state) and keep the brng chosen at
+        __init__ on seed(). A name added to numpy_random.__all__ is patched into NumPy: it needs
+        README.md updated and a test.
+    - path: 'mkl_random/*patch*.py'
+      instructions: |
+        Patching must be reversible and balanced: patch/restore counts per thread, is_patched()
+        truthful, and the persistent .pth install/uninstall leaving no residue. Prefer warnings
+        over silent no-ops. Tests that patch must restore in try/finally in the same thread.
+    - path: 'mkl_random/__init__.py'
+      instructions: |
+        Public surface. A new public name needs to be in __all__ and in the docs; a removal or
+        rename of a public name is a breaking change and needs a deprecation path and CHANGELOG.
+    - path: 'mkl_random/tests/*'
+      instructions: |
+        A regression test must fail on master: vary per-element parameters, mix valid and boundary
+        values in one array so a rejected MKL call shows up, cover every `method=` the change
+        touches, size=None and 0-d inputs, and the dtype max+1 bound. Seed every generator; no
+        timing assertions. Do not ask for tests of private helpers.
+    - path: 'mkl_random/tests/test_freethreading.py'
+      instructions: |
+        Race tests must share one generator across threads, release threads together with a
+        barrier, be gated to free-threaded builds, and compare against a serial reference rather
+        than checking that values are finite or in range.
+    - path: 'mkl_random/tests/third_party/*'
+      instructions: |
+        Adapted from numpy/random/tests. Changes should track NumPy's file layout. Changing an
+        expected value or adding a skip to make mkl_random pass is a NumPy-compatibility
+        difference and must be called out in the PR and CHANGELOG, not silently pinned.
+    - path: 'CHANGELOG.md'
+      instructions: |
+        Entries go under `## [dev]` in Added/Changed/Fixed/Removed, one section of each kind, no
+        double blank lines. Each link is [gh-NNN](.../pull/NNN) with this PR's number, not an
+        issue number. No entries for test-only or internal refactors; Removed is only for
+        features users lose. Entries must be accurate as a set: in a release PR, drop
+        "all other streams are unaffected" when other entries change streams.
+    - path: 'meson.build'
+      instructions: |
+        Keep the GCC and MSVC argument branches both working. MKL_LINK=sdl lets users switch the
+        threading layer at run time; changing it is user-visible. New .py modules need a
+        py.install_sources entry, new .cpp files the extension's sources. Version pins here must
+        agree with pyproject.toml and conda-recipe/meta.yaml.
+    - path: 'pyproject.toml'
+      instructions: |
+        Pins (numpy >=1.26.4, cython >=3.1.0, meson-python) must agree with conda-recipe/meta.yaml
+        and meson.build; meson and meson-python are different packages with different floors.
+        Python classifiers drive the wheel CI matrix. [tool.gh-ci] supplies the MKL run-time pin
+        for wheels; do not add a PyPI mkl runtime dependency (breaks downstream pip check).
+    - path: 'conda-recipe/*'
+      instructions: |
+        Keep the run-time mkl pin_compatible (dropping it causes overlinking warnings). bld.bat:
+        use `if errorlevel 1 exit 1`, never %ERRORLEVEL% inside a ( ) block. Neither script may set
+        MKLROOT. conda_build_config.yaml python: list stays one version per line, no selectors,
+        because ci/matrix.py parses it.
+    - path: '.github/workflows/*'
+      instructions: |
+        Actions pinned by full SHA with a matching version comment (zizmor checks it). Least
+        permissions; no write token or secret on pull_request runs. cancel-in-progress only for
+        pull_request events. Add timeout-minutes to long jobs. Do not drop a diagnostic check
+        (e.g. Coverity tarball size) without a replacement. Use ${VAR:+:$VAR} when appending to
+        path-like variables.
+    - path: 'ci/*'
+      instructions: |
+        Scripts run on developer machines too: refuse non-empty work directories and never install
+        into the base environment. Matrices come from conda_build_config.yaml and pyproject.toml
+        classifiers; do not hardcode Python versions here.
+    - path: 'docs/*'
+      instructions: |
+        New examples use MKLRandomState or interfaces.numpy_random.RandomState, not the deprecated
+        mkl_random.RandomState. Documented parameter ranges must match current master validation.
+        Lint markers (# noqa, # no-cython-lint) must not show in rendered pages. release in
+        docs/source/conf.py equals mkl_random/_version.py. maintenance/index.rst tracks
+        CONTRIBUTING.md.
+    - path: 'benchmarks/*'
+      instructions: |
+        Changing the thread default, seeds or warmup calls invalidates comparison with earlier
+        results; the PR must say so. Comments must not claim mkl_random selects MKL's internal
+        algorithm; that happens inside MKL.
+    - path: 'mkl_random/_version.py'
+      instructions: |
+        Version bump: docs/source/conf.py release must change in the same PR; a release PR also
+        dates the CHANGELOG section as (MM/DD/YYYY) and opens a new `## [dev]` on the dev-cycle PR.
+
+conversation:
+  ask: true
+  learnings: true
+
+approval:
+  # INACTIVE: the owners have not agreed to bot approval. The keys below are a ready, conservative
+  # policy for when they do; nothing is approved while enabled is false.
+  enabled: false
+  classes: [docs]
+  max_changed_lines: 200
+  never_paths:
+    - '.github/*'
+    - 'ci/*'
+    - 'conda-recipe/*'
+    - 'coverity/*'
+    - 'meson.build'
+    - 'pyproject.toml'
+    - '.pre-commit-config.yaml'
+    - 'mkl_random/src/*'
+    - 'mkl_random/*.pyx'
+    - 'mkl_random/_version.py'
+    - 'docs/source/conf.py'
+    - 'benchmarks/asv.conf.json'
+  skip_authors:
+    - 'dependabot[bot]'
+    - 'github-actions[bot]'
+  outside_contributors: false
+  self_resolved_threads: false
