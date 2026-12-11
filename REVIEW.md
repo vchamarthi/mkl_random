@@ -38,7 +38,8 @@ build that fails for conda or wheels on Linux, Windows or macOS.
    reconstruction such as `low + u*(high-low)`) when the CHANGELOG entry does not name the affected
    functions and paths and say which paths are unchanged.
 5. Flag code in `mklrand.pyx` that uses `self.internal_state` without holding `self.lock`, either directly
-   (`with self.lock:`) or through a helper that takes the lock itself (e.g. `vec_cont0_array`). Flag
+   (`with self.lock:`) or through a helper that takes the lock itself (e.g. `vec_cont0_array`); first-time setup in
+   `__init__`, before any other thread can reach the generator, is exempt. Flag
    `operator.index`, `np.asarray`, `astype`, or any user-object conversion that runs while the lock is held,
    because it can re-enter the same generator and deadlock.
 6. Flag behaviour that differs from legacy `numpy.random` and name the NumPy behaviour. Examples: the
