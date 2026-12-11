@@ -1,7 +1,7 @@
 # .code-review-bot.yml for IntelPython/mkl_random
 # Curated from the repository's history: the owner AGENTS.md files, CONTRIBUTING.md, the PR template,
 # the workflows, ~185 merged PRs and maintainer review threads (gh-90 to gh-219). Per-rule evidence is
-# kept in EVIDENCE.md beside this file. The AGENTS.md files already reach the reviewer, so this file
+# kept in the pull request that added this file. The AGENTS.md files already reach the reviewer, so this file
 # adds only review judgement and does not repeat them.
 
 reviews:
@@ -35,7 +35,7 @@ guidance:
     4. Seeded streams. A diff that changes which MKL method, how many draws, or the order of
        draws for a fixed seed needs a CHANGELOG line naming the changed streams and saying that
        scalar or other paths are unchanged, if they are.
-    5. Thread safety. Stream access in mklrand.pyx belongs inside `with self.lock:`; user code
+    5. Thread safety. Stream access in mklrand.pyx must hold `self.lock` (directly or in a helper that takes it); user code
        (__index__, __array__, seed objects) must run before the lock is taken, or it deadlocks.
     6. NumPy parity. Compare against the legacy numpy.random behaviour: support of the result,
        scalar vs 0-d array return, dtype, accepted boundary values. Name the NumPy behaviour.
@@ -57,7 +57,7 @@ guidance:
         which MKL method is used is a seeded-stream change.
     - path: 'mkl_random/mklrand.pyx'
       instructions: |
-        Public MKLRandomState API and docstrings. Flag: stream access outside `with self.lock:`;
+        Public MKLRandomState API and docstrings. Flag: stream access without the lock held (directly or by the helper);
         per-call Python overhead added to scalar fast paths (dtype.name, isinstance tuples,
         f-strings) without timings; a behaviour change whose docstring (Parameters, Returns type,
         valid range) is not updated in the same diff; stricter argument validation without a

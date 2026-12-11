@@ -37,7 +37,8 @@ build that fails for conda or wheels on Linux, Windows or macOS.
 4. Flag a diff that changes what a fixed seed produces (a different MKL method, draw count, draw order, or
    reconstruction such as `low + u*(high-low)`) when the CHANGELOG entry does not name the affected
    functions and paths and say which paths are unchanged.
-5. Flag code in `mklrand.pyx` that touches `self.internal_state` outside `with self.lock:`. Flag
+5. Flag code in `mklrand.pyx` that uses `self.internal_state` without holding `self.lock`, either directly
+   (`with self.lock:`) or through a helper that takes the lock itself (e.g. `vec_cont0_array`). Flag
    `operator.index`, `np.asarray`, `astype`, or any user-object conversion that runs while the lock is held,
    because it can re-enter the same generator and deadlock.
 6. Flag behaviour that differs from legacy `numpy.random` and name the NumPy behaviour. Examples: the
@@ -119,7 +120,8 @@ build that fails for conda or wheels on Linux, Windows or macOS.
   copies it.
 - Duplicate CI scripts across the IntelPython mkl_* repositories. Each repository deliberately carries its
   own CI.
-- Follow-ups that the author has already scoped to a named later PR or issue.
+- Follow-ups that the author has already scoped to a named later PR or issue, when this change does not need
+  them; a regression this change introduces, or an unfixed sibling of the bug it fixes, is still reported.
 - A missing-tests warning on PRs that change only CI, workflow, docs or agent-guidance files.
 - A failing internal `CI` check (Intel Jenkins, cicd.intel.com) when its logs are not available. Say once
   that it cannot be assessed. Do not speculate.
